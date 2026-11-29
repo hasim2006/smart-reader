@@ -1,16 +1,15 @@
-# Track Report Enterprise - RAG Application
+# Track Report Enterprise — Smart Document Reader
 
-An enterprise-grade Retrieval-Augmented Generation (RAG) platform and landing interface built with **Next.js 14**, **React**, **TypeScript**, **Tailwind CSS**, and **Framer Motion**.
+An enterprise document reading and workflow portal built with **Next.js 14**, **React 18**, **TypeScript**, **Tailwind CSS**, **Recharts**, and **Framer Motion**.
 
 ---
 
 ## Key Features
 
-- **Interactive RAG Search & Citations**: Real-time contextual document querying with detailed source citation drawer.
-- **Modern Dashboard & Views**: Sleek interfaces for searching, viewing documents, and reviewing analytics.
+- **Document Viewer & Citation Drawer**: Contextual document reading experience with structured source citation drawer and typography/speed-reading controls.
+- **Interactive Dashboard & Admin Portal**: Interfaces for managing site content, audit logs, version history, and analytics charts powered by Recharts.
 - **Multi-Channel OTP Verification**: Integrations for WhatsApp Cloud API (Meta), Twilio, and SMTP Email gateways via Nodemailer.
-- **Rich Analytics & Visualizations**: Data charts powered by Recharts.
-- **Modern UI/UX**: Dynamic animations with Framer Motion, accessible icons via Lucide React, and styled with Tailwind CSS.
+- **Modern UI/UX**: Dynamic animations with Framer Motion, Lucide React icons, and responsive Tailwind CSS styling.
 
 ---
 
@@ -101,5 +100,4 @@ npm start
 
 ## License
 
-Private / Enterprise Proprietary.
-#
+Licensed under the [MIT License](LICENSE).
