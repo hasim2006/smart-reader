@@ -1,24 +1,27 @@
 import { NextResponse } from 'next/server';
 import { getVersionHistory, saveSiteContent, addAuditLog } from '@/lib/serverStore';
+import { getClientIp, requireAdminRequest } from '@/lib/adminSession';
+import { internalErrorResponse } from '@/lib/apiError';
 
 export async function GET(req: Request) {
+  const auth = requireAdminRequest(req);
+  if (!auth.ok) return NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
+
   try {
     const versions = getVersionHistory();
-    return NextResponse.json({
-      success: true,
-      versions
-    });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, message: `Failed to fetch version history: ${error.message}` },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: true, versions });
+  } catch (error) {
+    return internalErrorResponse('admin/version-history:GET', error, 'Failed to fetch version history.');
   }
 }
 
 export async function POST(req: Request) {
+  const auth = requireAdminRequest(req);
+  if (!auth.ok) return NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
+
   try {
-    const { versionId, adminUser } = await req.json();
+    const body = await req.json();
+    const versionId = typeof body?.versionId === 'string' ? body.versionId.trim() : '';
 
     if (!versionId) {
       return NextResponse.json(
@@ -37,15 +40,13 @@ export async function POST(req: Request) {
       );
     }
 
-    const author = adminUser || 'Hasim';
-    saveSiteContent(snapshot.content, author);
+    saveSiteContent(snapshot.content, auth.adminUser);
 
-    const clientIp = req.headers.get('x-forwarded-for') || '127.0.0.1';
     addAuditLog(
-      author,
+      auth.adminUser,
       'Version Restored',
       `Restored website content snapshot from ${new Date(snapshot.timestamp).toLocaleString()}`,
-      clientIp
+      getClientIp(req)
     );
 
     return NextResponse.json({
@@ -53,11 +54,7 @@ export async function POST(req: Request) {
       message: `Successfully restored website content to snapshot from ${new Date(snapshot.timestamp).toLocaleString()}`,
       restoredContent: snapshot.content
     });
-
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, message: `Version restore failed: ${error.message}` },
-      { status: 500 }
-    );
+  } catch (error) {
+    return internalErrorResponse('admin/version-history:POST', error, 'Version restore failed.');
   }
 }

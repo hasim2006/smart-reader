@@ -16,14 +16,17 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install Dependencies
         run: npm ci
 
       - name: TypeScript Typecheck
-        run: npx tsc --noEmit
+        run: npm run typecheck
+
+      - name: Security & Auth Unit Tests
+        run: npm test
 
       - name: Production Build
         run: npm run build

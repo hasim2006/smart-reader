@@ -1,45 +1,46 @@
 import { NextResponse } from 'next/server';
 import { getSiteContent, saveSiteContent, addAuditLog, SiteContent } from '@/lib/serverStore';
+import { getClientIp, requireAdminRequest } from '@/lib/adminSession';
+import { internalErrorResponse } from '@/lib/apiError';
 
 export async function GET(req: Request) {
+  const auth = requireAdminRequest(req);
+  if (!auth.ok) return NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
+
   try {
     const content = getSiteContent();
-    return NextResponse.json({
-      success: true,
-      content
-    }, {
-      headers: {
-        'Cache-Control': 'no-store, max-age=0'
-      }
-    });
-  } catch (error: any) {
     return NextResponse.json(
-      { success: false, message: `Failed to retrieve content: ${error.message}` },
-      { status: 500 }
+      { success: true, content },
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
+  } catch (error) {
+    return internalErrorResponse('admin/content:GET', error, 'Failed to retrieve content.');
   }
 }
 
 export async function POST(req: Request) {
-  try {
-    const { content, adminUser, actionDescription } = await req.json();
+  const auth = requireAdminRequest(req);
+  if (!auth.ok) return NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
 
-    if (!content) {
+  try {
+    const body = await req.json();
+    const content = body?.content;
+    const actionDescription = typeof body?.actionDescription === 'string' ? body.actionDescription.slice(0, 300) : '';
+
+    if (!content || typeof content !== 'object' || !content.hero || !content.general) {
       return NextResponse.json(
-        { success: false, message: 'Updated content payload is required.' },
+        { success: false, message: 'A valid structured site content payload is required.' },
         { status: 400 }
       );
     }
 
-    const author = adminUser || process.env.ADMIN_USERNAME || 'Hasim';
-    saveSiteContent(content as SiteContent, author);
+    saveSiteContent(content as SiteContent, auth.adminUser);
 
-    const clientIp = req.headers.get('x-forwarded-for') || '127.0.0.1';
     addAuditLog(
-      author,
+      auth.adminUser,
       'Content Published',
       actionDescription || 'Updated website text, hero badges, FAQs, testimonials, and banners live.',
-      clientIp
+      getClientIp(req)
     );
 
     return NextResponse.json({
@@ -47,11 +48,7 @@ export async function POST(req: Request) {
       message: 'Website content successfully updated and published live for all users!',
       content
     });
-
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, message: `Failed to publish content: ${error.message}` },
-      { status: 500 }
-    );
+  } catch (error) {
+    return internalErrorResponse('admin/content:POST', error, 'Failed to publish content.');
   }
 }

@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc --project tsconfig.test.json && node --test .test-dist/tests/*.test.js"
   },
   "dependencies": {
     "@types/nodemailer": "^8.0.1",
@@ -31,5 +33,6 @@
   },
   "description": "Intelligent document reading assistant with speed reading modes, summarization, and typography controls.",
   "author": "Mohammad Hasim <hasimsaudagar3@gmail.com>",
+  "license": "MIT",
   "homepage": "https://github.com/hasim2006/smart-reader"
 }

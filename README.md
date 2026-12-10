@@ -60,8 +60,8 @@ cp .env.example .env.local
 ```
 
 Configure your credentials for:
-- WhatsApp Cloud API (Meta)
-- Twilio WhatsApp API (Fallback)
+- `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_SESSION_SECRET` (min 32 characters; fail-closed in production)
+- WhatsApp Cloud API (Meta) / Twilio WhatsApp API
 - SMTP Email Gateway (Nodemailer)
 
 ### Development
@@ -72,7 +72,7 @@ Run the local development server:
 npm run dev
 ```
 
-Open [https://rag-application-puce.vercel.app](https://rag-application-puce.vercel.app) in your browser to view the application.
+Open [http://localhost:3000](http://localhost:3000) in your browser to view the application.
 
 ### Production Build
 
@@ -85,7 +85,7 @@ npm start
 
 ---
 
-## ️ Tech Stack
+## Tech Stack
 
 - **Framework**: [Next.js 14](https://nextjs.org/) (App Router)
 - **UI Library**: [React 18](https://react.dev/)

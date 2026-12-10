@@ -1,9 +1,16 @@
 import { NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { getUsers, saveUsers, hashPassword, StoredUserAccount } from '@/lib/serverStore';
+import { internalErrorResponse } from '@/lib/apiError';
 
 export async function POST(req: Request) {
   try {
-    const { fullName, usn, email, phoneNumber, password } = await req.json();
+    const body = await req.json();
+    const fullName = typeof body?.fullName === 'string' ? body.fullName.trim() : '';
+    const usn = typeof body?.usn === 'string' ? body.usn.trim() : '';
+    const email = typeof body?.email === 'string' ? body.email.trim() : '';
+    const phoneNumber = typeof body?.phoneNumber === 'string' ? body.phoneNumber.trim() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
 
     if (!fullName || !usn || !email || !phoneNumber || !password) {
       return NextResponse.json(
@@ -12,34 +19,37 @@ export async function POST(req: Request) {
       );
     }
 
-    const cleanUsn = usn.trim().toUpperCase();
-    const cleanEmail = email.trim().toLowerCase();
-
-    const users = getUsers();
-
-    // Check if USN or Email already registered
-    const existingUsn = users.find(u => u.usn.toUpperCase() === cleanUsn);
-    if (existingUsn) {
+    if (password.length < 8) {
       return NextResponse.json(
-        { success: false, message: `An account with College USN "${cleanUsn}" already exists.` },
-        { status: 409 }
+        { success: false, message: 'Password must be at least 8 characters long.' },
+        { status: 400 }
       );
     }
 
-    const existingEmail = users.find(u => u.email.toLowerCase() === cleanEmail);
-    if (existingEmail) {
+    const cleanUsn = usn.toUpperCase();
+    const cleanEmail = email.toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return NextResponse.json(
-        { success: false, message: `An account with Email "${cleanEmail}" already exists.` },
+        { success: false, message: 'Please provide a valid email address.' },
+        { status: 400 }
+      );
+    }
+
+    const users = getUsers();
+
+    if (users.some(u => u.usn.toUpperCase() === cleanUsn || u.email.toLowerCase() === cleanEmail)) {
+      return NextResponse.json(
+        { success: false, message: 'An account with the provided USN or email already exists.' },
         { status: 409 }
       );
     }
 
     const newUser: StoredUserAccount = {
-      id: `usr-${Date.now()}`,
-      fullName: fullName.trim(),
+      id: `usr-${crypto.randomUUID().slice(0, 12)}`,
+      fullName,
       usn: cleanUsn,
       email: cleanEmail,
-      phoneNumber: phoneNumber.trim(),
+      phoneNumber,
       passwordHash: hashPassword(password),
       role: 'User',
       createdAt: new Date().toISOString(),
@@ -59,11 +69,7 @@ export async function POST(req: Request) {
         role: newUser.role
       }
     });
-
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, message: `Server error during registration: ${error.message}` },
-      { status: 500 }
-    );
+  } catch (error) {
+    return internalErrorResponse('auth/register', error, 'Registration failed.');
   }
 }

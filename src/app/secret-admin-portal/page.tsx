@@ -42,7 +42,7 @@ import {
 export default function SecretAdminPortalPage() {
   // Authentication State
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(false);
-  const [adminUsernameInput, setAdminUsernameInput] = useState<string>('Hasim');
+  const [adminUsernameInput, setAdminUsernameInput] = useState<string>('');
   const [adminPasswordInput, setAdminPasswordInput] = useState<string>('');
   const [authError, setAuthError] = useState<string>('');
   const [failedAttempts, setFailedAttempts] = useState<number>(0);
@@ -87,9 +87,10 @@ export default function SecretAdminPortalPage() {
     return () => clearInterval(timer);
   }, [lockoutCountdown]);
 
-  const fetchContent = async () => {
+  const fetchContent = async (adminAccess: boolean = false) => {
     try {
-      const res = await fetch('/api/admin/content');
+      const endpoint = adminAccess ? '/api/admin/content' : '/api/site-content';
+      const res = await fetch(endpoint);
       const data = await res.json();
       if (data.success && data.content) {
         setContent(data.content);
@@ -141,6 +142,7 @@ export default function SecretAdminPortalPage() {
       if (res.ok && data.success) {
         setIsAdminAuthenticated(true);
         setFailedAttempts(0);
+        fetchContent(true);
         fetchAuditLogs();
         fetchVersionHistory();
       } else {
@@ -168,7 +170,7 @@ export default function SecretAdminPortalPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           content: draftContent,
-          adminUser: adminUsernameInput || 'Hasim',
+          adminUser: adminUsernameInput || undefined,
           actionDescription: 'Updated website content live from Secret Admin Panel.'
         })
       });
@@ -197,7 +199,7 @@ export default function SecretAdminPortalPage() {
       const res = await fetch('/api/admin/version-history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ versionId, adminUser: adminUsernameInput || 'Hasim' })
+        body: JSON.stringify({ versionId, adminUser: adminUsernameInput || undefined })
       });
       const data = await res.json();
       if (data.success && data.restoredContent) {

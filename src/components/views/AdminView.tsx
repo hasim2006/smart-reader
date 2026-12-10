@@ -50,7 +50,7 @@ export default function AdminView() {
 
   // Authentication State
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(false);
-  const [adminUsernameInput, setAdminUsernameInput] = useState<string>('Hasim');
+  const [adminUsernameInput, setAdminUsernameInput] = useState<string>('');
   const [adminPasswordInput, setAdminPasswordInput] = useState<string>('');
   const [authError, setAuthError] = useState<string>('');
   const [failedAttempts, setFailedAttempts] = useState<number>(0);
@@ -69,20 +69,20 @@ export default function AdminView() {
   const [isPreviewOpen, setIsPreviewOpen] = useState<boolean>(false);
   const [isUploadingMedia, setIsUploadingMedia] = useState<boolean>(false);
 
-  // Protected Gateway Credentials State inside Admin Panel
+  // Protected Gateway Credentials State inside Admin Panel (stored only per session in memory)
   const [isGatewayUnlocked, setIsGatewayUnlocked] = useState<boolean>(false);
   const [vectorProvider, setVectorProvider] = useState<any>(modelConfig.vectorDbProvider || 'Qdrant');
-  const [openaiKey, setOpenaiKey] = useState<string>('sk-proj-91823719283719283712938123');
-  const [anthropicKey, setAnthropicKey] = useState<string>('sk-ant-812371928371928371928371');
-  const [geminiKey, setGeminiKey] = useState<string>('AIzaSyD823719283719283719283712');
+  const [openaiKey, setOpenaiKey] = useState<string>('');
+  const [anthropicKey, setAnthropicKey] = useState<string>('');
+  const [geminiKey, setGeminiKey] = useState<string>('');
   const [showOpenaiKey, setShowOpenaiKey] = useState<boolean>(false);
   const [showAnthropicKey, setShowAnthropicKey] = useState<boolean>(false);
   const [showGeminiKey, setShowGeminiKey] = useState<boolean>(false);
 
   const [smtpHost, setSmtpHost] = useState<string>('smtp.gmail.com');
   const [smtpPort, setSmtpPort] = useState<string>('587');
-  const [smtpUser, setSmtpUser] = useState<string>('auth@trackreport.ai');
-  const [smtpPass, setSmtpPass] = useState<string>('app-password-secret-1234');
+  const [smtpUser, setSmtpUser] = useState<string>('');
+  const [smtpPass, setSmtpPass] = useState<string>('');
   const [showSmtpPass, setShowSmtpPass] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -109,9 +109,10 @@ export default function AdminView() {
     return () => clearInterval(timer);
   }, [lockoutCountdown]);
 
-  const fetchContent = async () => {
+  const fetchContent = async (adminAccess: boolean = false) => {
     try {
-      const res = await fetch('/api/admin/content');
+      const endpoint = adminAccess ? '/api/admin/content' : '/api/site-content';
+      const res = await fetch(endpoint);
       const data = await res.json();
       if (data.success && data.content) {
         setContent(data.content);
@@ -164,7 +165,8 @@ export default function AdminView() {
         setIsAdminAuthenticated(true);
         setIsGatewayUnlocked(true); // Unlock credentials when admin logs into admin panel
         setFailedAttempts(0);
-        addNotification('Admin Verified', 'Authenticated as Administrator (Hasim).', 'success');
+        addNotification('Admin Verified', 'Authenticated as Administrator.', 'success');
+        fetchContent(true);
         fetchAuditLogs();
         fetchVersionHistory();
       } else {
@@ -192,7 +194,7 @@ export default function AdminView() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           content: draftContent,
-          adminUser: adminUsernameInput || 'Hasim',
+          adminUser: adminUsernameInput || undefined,
           actionDescription: 'Updated website content live from Admin Panel.'
         })
       });
@@ -227,7 +229,7 @@ export default function AdminView() {
       const res = await fetch('/api/admin/version-history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ versionId, adminUser: adminUsernameInput || 'Hasim' })
+        body: JSON.stringify({ versionId, adminUser: adminUsernameInput || undefined })
       });
       const data = await res.json();
       if (data.success && data.restoredContent) {
@@ -323,7 +325,7 @@ export default function AdminView() {
                   disabled={isLockedOut}
                   value={adminUsernameInput}
                   onChange={e => setAdminUsernameInput(e.target.value)}
-                  placeholder="Admin Username (Hasim)"
+                  placeholder="Admin Username"
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white focus:ring-2 focus:ring-brand-500 focus:outline-none disabled:opacity-50"
                 />
               </div>

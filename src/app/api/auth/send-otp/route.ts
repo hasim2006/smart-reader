@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 import crypto from 'crypto';
+import { hashOtpCode } from '@/lib/adminSession';
+import { internalErrorResponse } from '@/lib/apiError';
 
 export interface StoredOtpRecord {
   hashedCode: string;
@@ -23,17 +25,10 @@ if (!global.otpStore) {
 
 const otpStore = global.otpStore;
 
-// Helper to SHA-256 hash OTP code
-function hashOtp(code: string): string {
-  return crypto.createHash('sha256').update(code.trim()).digest('hex');
-}
-
-// Automatic single retry wrapper for gateway dispatch
 async function executeWithRetry<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
-  } catch (firstErr) {
-    console.warn('[WhatsApp Gateway] First dispatch attempt failed. Retrying once in 500ms...');
+  } catch {
     await new Promise(res => setTimeout(res, 500));
     return await fn();
   }
@@ -41,9 +36,11 @@ async function executeWithRetry<T>(fn: () => Promise<T>): Promise<T> {
 
 export async function POST(req: Request) {
   try {
-    const { channel, target } = await req.json();
+    const body = await req.json();
+    const channel = typeof body?.channel === 'string' ? body.channel : 'email';
+    const target = typeof body?.target === 'string' ? body.target : '';
 
-    if (!target || typeof target !== 'string' || !target.trim()) {
+    if (!target.trim()) {
       return NextResponse.json(
         { success: false, message: 'Invalid target email address or WhatsApp phone number.' },
         { status: 400 }
@@ -54,10 +51,6 @@ export async function POST(req: Request) {
     const now = Date.now();
     const existing = otpStore[normalizedTarget];
 
-    // -------------------------------------------------------------
-    // 1. Lockout & Abuse Prevention Rate Limiting
-    // -------------------------------------------------------------
-    // Rule: Check if currently locked out due to 5 failed verification attempts
     if (existing && existing.lockedUntil > now) {
       const remainingMins = Math.ceil((existing.lockedUntil - now) / 60000);
       return NextResponse.json(
@@ -66,16 +59,13 @@ export async function POST(req: Request) {
           message: `Account verification locked due to multiple failed attempts. Please try again in ${remainingMins} minutes.`,
           deliveryStatus: 'Failed'
         },
-        { status: 423 } // 423 Locked
+        { status: 423 }
       );
     }
 
-    // Rule: Rate limit maximum 5 OTP requests per hour (3,600,000 ms)
     let requestCount = existing?.requestCount || 0;
     let firstRequestWindowAt = existing?.firstRequestWindowAt || now;
-
     if (now - firstRequestWindowAt > 60 * 60 * 1000) {
-      // 1 hour window elapsed: reset counter
       requestCount = 0;
       firstRequestWindowAt = now;
     }
@@ -87,18 +77,14 @@ export async function POST(req: Request) {
           message: 'Too many OTP requests. Maximum 5 requests allowed per hour. Please wait before retrying.',
           deliveryStatus: 'Failed'
         },
-        { status: 429 } // 429 Too Many Requests
+        { status: 429 }
       );
     }
 
-    // -------------------------------------------------------------
-    // 2. Generate Secure 6-Digit Code & Invalidate Previous OTP
-    // -------------------------------------------------------------
-    const rawOtpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const hashedCode = hashOtp(rawOtpCode);
-    const expiresAt = now + 5 * 60 * 1000; // 5-minute expiration
+    const rawOtpCode = crypto.randomInt(100000, 1000000).toString();
+    const hashedCode = hashOtpCode(normalizedTarget, rawOtpCode);
+    const expiresAt = now + 5 * 60 * 1000;
 
-    // Store hashed OTP record (Invalidates any previous code)
     otpStore[normalizedTarget] = {
       hashedCode,
       expiresAt,
@@ -107,50 +93,39 @@ export async function POST(req: Request) {
       failedAttempts: existing?.failedAttempts && existing.lockedUntil <= now ? 0 : (existing?.failedAttempts || 0),
       lockedUntil: existing?.lockedUntil && existing.lockedUntil > now ? existing.lockedUntil : 0,
       deliveryStatus: 'Sent',
-      providerUsed: channel === 'whatsapp' ? 'WhatsApp' : 'SMTP'
+      providerUsed: channel === 'whatsapp' || channel === 'phone' ? 'WhatsApp' : 'SMTP'
     };
 
-    console.log(`[OTP Engine] Secure OTP generated for ${normalizedTarget}. SHA256=${hashedCode.slice(0, 10)}... Valid for 5 mins.`);
+    const exposeDevOtp =
+      process.env.NODE_ENV !== 'production' && process.env.ENABLE_DEV_OTP_FALLBACK === 'true';
 
-    const isDevMode = process.env.NODE_ENV === 'development' || process.env.ENABLE_DEV_OTP_FALLBACK === 'true';
-
-    // -------------------------------------------------------------
-    // 3. WHATSAPP CHANNEL DISPATCH (Meta Cloud API & Twilio)
-    // -------------------------------------------------------------
     if (channel === 'whatsapp' || channel === 'phone') {
       const cleanPhone = target.replace(/[^\d+]/g, '');
       const whatsappToken = process.env.WHATSAPP_CLOUD_API_TOKEN;
       const whatsappPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-      const whatsappTemplateName = process.env.WHATSAPP_TEMPLATE_NAME || 'verification_code';
-
       const twilioAccountSid = process.env.TWILIO_ACCOUNT_SID;
       const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN;
       const twilioWhatsappNumber = process.env.TWILIO_WHATSAPP_NUMBER || '+14155238886';
 
-      // A) Primary Provider: Official Meta WhatsApp Cloud API
       if (whatsappToken && whatsappPhoneId) {
         try {
           await executeWithRetry(async () => {
-            const metaRes = await fetch(
-              `https://graph.facebook.com/v19.0/${whatsappPhoneId}/messages`,
-              {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Bearer ${whatsappToken}`,
-                  'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                  messaging_product: 'whatsapp',
-                  recipient_type: 'individual',
-                  to: cleanPhone.replace('+', ''),
-                  type: 'text',
-                  text: {
-                    body: `*Track Report Enterprise*\n\nYour security verification code is: *${rawOtpCode}*\n\nThis code will expire in 5 minutes. Do not share it with anyone.`
-                  }
-                })
-              }
-            );
-
+            const metaRes = await fetch(`https://graph.facebook.com/v19.0/${whatsappPhoneId}/messages`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${whatsappToken}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({
+                messaging_product: 'whatsapp',
+                recipient_type: 'individual',
+                to: cleanPhone.replace('+', ''),
+                type: 'text',
+                text: {
+                  body: `Smart Reader verification code: ${rawOtpCode} (expires in 5 minutes).`
+                }
+              })
+            });
             const metaData = await metaRes.json();
             if (!metaRes.ok) {
               throw new Error(metaData.error?.message || 'Meta Cloud API dispatch error');
@@ -158,32 +133,20 @@ export async function POST(req: Request) {
             return metaData;
           });
 
-          console.log(`[Meta WhatsApp API] OTP message delivered to ${cleanPhone}`);
           otpStore[normalizedTarget].deliveryStatus = 'Delivered';
           otpStore[normalizedTarget].providerUsed = 'Meta Cloud API';
-
           return NextResponse.json({
             success: true,
-            message: `Verification code sent to WhatsApp (${cleanPhone}). Please check your WhatsApp messages.`,
+            message: `Verification code sent to WhatsApp (${cleanPhone}).`,
             deliveryStatus: 'Delivered',
-            devOtp: isDevMode ? rawOtpCode : undefined
+            ...(exposeDevOtp ? { devOtp: rawOtpCode } : {})
           });
-        } catch (metaErr: any) {
-          console.error('[Meta WhatsApp API Error]', metaErr);
+        } catch (metaErr) {
           otpStore[normalizedTarget].deliveryStatus = 'Failed';
-          return NextResponse.json(
-            {
-              success: false,
-              message: `Failed to deliver WhatsApp OTP via Meta Cloud API: ${metaErr.message || 'API error'}`,
-              deliveryStatus: 'Failed',
-              devOtp: isDevMode ? rawOtpCode : undefined
-            },
-            { status: 500 }
-          );
+          return internalErrorResponse('send-otp:meta', metaErr, 'Failed to deliver WhatsApp verification code.');
         }
       }
 
-      // B) Alternative Provider: Twilio WhatsApp API
       if (twilioAccountSid && twilioAuthToken) {
         try {
           await executeWithRetry(async () => {
@@ -191,73 +154,53 @@ export async function POST(req: Request) {
             const params = new URLSearchParams();
             params.append('To', `whatsapp:${cleanPhone}`);
             params.append('From', `whatsapp:${twilioWhatsappNumber}`);
-            params.append('Body', `*Track Report Enterprise*\nYour verification code is: *${rawOtpCode}*. Valid for 5 minutes.`);
+            params.append('Body', `Smart Reader verification code: ${rawOtpCode}. Valid for 5 minutes.`);
 
             const twilioRes = await fetch(
               `https://api.twilio.com/2010-04-01/Accounts/${twilioAccountSid}/Messages.json`,
               {
                 method: 'POST',
                 headers: {
-                  'Authorization': authHeader,
+                  Authorization: authHeader,
                   'Content-Type': 'application/x-www-form-urlencoded'
                 },
                 body: params.toString()
               }
             );
-
-            const twilioData = await twilioRes.json();
             if (!twilioRes.ok) {
-              throw new Error(twilioData.message || twilioData.detail || 'Twilio WhatsApp API Error');
+              throw new Error(`Twilio status ${twilioRes.status}`);
             }
-            return twilioData;
           });
 
-          console.log(`[Twilio WhatsApp] OTP dispatched to ${cleanPhone}`);
           otpStore[normalizedTarget].deliveryStatus = 'Delivered';
-          otpStore[normalizedTarget].providerUsed = 'Twilio WhatsApp';
-
+          otpStore[normalizedTarget].providerUsed = 'Twilio';
           return NextResponse.json({
             success: true,
-            message: `Verification code sent to WhatsApp (${cleanPhone}). Please check your messages.`,
+            message: `Verification code sent to WhatsApp (${cleanPhone}).`,
             deliveryStatus: 'Delivered',
-            devOtp: isDevMode ? rawOtpCode : undefined
+            ...(exposeDevOtp ? { devOtp: rawOtpCode } : {})
           });
-        } catch (twilioErr: any) {
-          console.error('[Twilio WhatsApp Error]', twilioErr);
+        } catch (twilioErr) {
           otpStore[normalizedTarget].deliveryStatus = 'Failed';
-          return NextResponse.json(
-            {
-              success: false,
-              message: `Twilio WhatsApp Delivery Error: ${twilioErr.message || 'Gateway error'}`,
-              deliveryStatus: 'Failed',
-              devOtp: isDevMode ? rawOtpCode : undefined
-            },
-            { status: 500 }
-          );
+          return internalErrorResponse('send-otp:twilio', twilioErr, 'Failed to deliver WhatsApp verification code.');
         }
       }
 
-      // C) Unconfigured Gateway Fallback (Development & Testing)
-      console.log(`[WhatsApp Gateway Unconfigured] Returning OTP in response for testing. Target=${normalizedTarget}`);
       otpStore[normalizedTarget].deliveryStatus = 'Sent';
       otpStore[normalizedTarget].providerUsed = 'Dev Fallback';
-
       return NextResponse.json({
         success: true,
-        message: `WhatsApp OTP generated for ${target}. (Configure Meta Cloud API or Twilio credentials in environment for live WhatsApp messages)`,
+        message: `WhatsApp OTP generated for ${cleanPhone || target}.`,
         deliveryStatus: 'Sent',
-        devOtp: isDevMode ? rawOtpCode : undefined
+        ...(exposeDevOtp ? { devOtp: rawOtpCode } : {})
       });
     }
 
-    // -------------------------------------------------------------
-    // 4. EMAIL CHANNEL DISPATCH
-    // -------------------------------------------------------------
     const smtpUser = process.env.SMTP_USER;
     const smtpPass = process.env.SMTP_PASS;
     const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
-    const smtpPort = parseInt(process.env.SMTP_PORT || '587');
-    const smtpFrom = process.env.SMTP_FROM || `"Track Report Enterprise" <${smtpUser || 'auth@trackreport.ai'}>`;
+    const smtpPort = parseInt(process.env.SMTP_PORT || '587', 10);
+    const smtpFrom = process.env.SMTP_FROM || `"Smart Reader Security" <${smtpUser || 'no-reply@example.com'}>`;
 
     if (smtpUser && smtpPass) {
       try {
@@ -266,65 +209,38 @@ export async function POST(req: Request) {
             host: smtpHost,
             port: smtpPort,
             secure: smtpPort === 465,
-            auth: { user: smtpUser, pass: smtpPass },
-            tls: { rejectUnauthorized: false }
+            auth: { user: smtpUser, pass: smtpPass }
           });
 
           await transporter.sendMail({
             from: smtpFrom,
             to: normalizedTarget,
-            subject: 'Track Report Enterprise - Verification Code',
-            html: `
-              <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px; background-color: #ffffff;">
-                <h2 style="color: #0f172a; font-size: 20px; margin-bottom: 8px;">Track Report Enterprise</h2>
-                <p style="color: #475569; font-size: 14px; margin-bottom: 20px;">Use the verification code below to complete your authentication request:</p>
-                <div style="background-color: #f1f5f9; border-radius: 8px; padding: 16px; text-align: center; margin-bottom: 20px;">
-                  <span style="font-family: monospace; font-size: 34px; font-weight: bold; letter-spacing: 8px; color: #2563eb;">${rawOtpCode}</span>
-                </div>
-                <p style="color: #64748b; font-size: 12px; line-height: 1.5;">This code will expire in 5 minutes. If you did not request this code, please ignore this message.</p>
-              </div>
-            `
+            subject: 'Smart Reader - Verification Code',
+            html: `<p>Your verification code is <strong>${rawOtpCode}</strong>. It expires in 5 minutes.</p>`
           });
         });
 
-        console.log(`[SMTP Mailer] OTP Email dispatched to ${normalizedTarget}`);
         otpStore[normalizedTarget].deliveryStatus = 'Delivered';
-
         return NextResponse.json({
           success: true,
-          message: `Verification code sent to ${target}. Please check your email inbox.`,
+          message: `Verification code sent to ${normalizedTarget}.`,
           deliveryStatus: 'Delivered',
-          devOtp: isDevMode ? rawOtpCode : undefined
+          ...(exposeDevOtp ? { devOtp: rawOtpCode } : {})
         });
-      } catch (smtpErr: any) {
-        console.error('[SMTP Error]', smtpErr);
+      } catch (smtpErr) {
         otpStore[normalizedTarget].deliveryStatus = 'Failed';
-        return NextResponse.json(
-          {
-            success: false,
-            message: `SMTP Email Delivery Failed: ${smtpErr.message}`,
-            deliveryStatus: 'Failed',
-            devOtp: isDevMode ? rawOtpCode : undefined
-          },
-          { status: 500 }
-        );
+        return internalErrorResponse('send-otp:smtp', smtpErr, 'Failed to send verification email.');
       }
-    } else {
-      // Ethereal or Dev Mode Fallback
-      otpStore[normalizedTarget].deliveryStatus = 'Sent';
-      return NextResponse.json({
-        success: true,
-        message: `Verification code generated for ${target}.`,
-        deliveryStatus: 'Sent',
-        devOtp: isDevMode ? rawOtpCode : undefined
-      });
     }
 
-  } catch (error: any) {
-    console.error('[OTP API Error]', error);
-    return NextResponse.json(
-      { success: false, message: `Internal server error: ${error.message}` },
-      { status: 500 }
-    );
+    otpStore[normalizedTarget].deliveryStatus = 'Sent';
+    return NextResponse.json({
+      success: true,
+      message: `Verification code generated for ${normalizedTarget}.`,
+      deliveryStatus: 'Sent',
+      ...(exposeDevOtp ? { devOtp: rawOtpCode } : {})
+    });
+  } catch (error) {
+    return internalErrorResponse('send-otp', error, 'Unable to generate verification code.');
   }
 }

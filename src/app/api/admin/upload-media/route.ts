@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
-import { addAuditLog } from '@/lib/serverStore';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { addAuditLog } from '@/lib/serverStore';
+import { getClientIp, requireAdminRequest } from '@/lib/adminSession';
+import { internalErrorResponse } from '@/lib/apiError';
 
-// Whitelisted File Extensions and MIME Types
 const ALLOWED_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'csv', 'txt', 'md']);
 const ALLOWED_MIME_TYPES = new Set([
   'image/png',
@@ -17,34 +19,60 @@ const ALLOWED_MIME_TYPES = new Set([
   'text/markdown'
 ]);
 
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+
+function hasValidMagicBytes(ext: string, buffer: Buffer): boolean {
+  if (buffer.length === 0) return false;
+  switch (ext) {
+    case 'pdf':
+      return buffer.subarray(0, 4).toString('utf8') === '%PDF';
+    case 'png':
+      return buffer.length >= 4 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+    case 'jpg':
+    case 'jpeg':
+      return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    case 'gif':
+      return buffer.subarray(0, 4).toString('ascii') === 'GIF8';
+    case 'webp':
+      return (
+        buffer.length >= 12 &&
+        buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    case 'docx':
+      return buffer.length >= 2 && buffer[0] === 0x50 && buffer[1] === 0x4b;
+    default:
+      return !buffer.subarray(0, 512).includes(0x00);
+  }
+}
 
 export async function POST(req: Request) {
+  const auth = requireAdminRequest(req);
+  if (!auth.ok) return NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
+
   try {
     const formData = await req.formData();
     const file = formData.get('file') as File | null;
     const rawMediaType = (formData.get('mediaType') as string) || 'image';
-    const mediaType = rawMediaType.replace(/[^a-zA-Z0-9_-]/g, '');
+    const mediaType = rawMediaType.replace(/[^a-zA-Z0-9_-]/g, '') || 'asset';
 
     if (!file) {
-      return NextResponse.json(
-        { success: false, message: 'No file uploaded.' },
-        { status: 400 }
-      );
+      return NextResponse.json({ success: false, message: 'No file uploaded.' }, { status: 400 });
     }
 
-    // 1. File Size Validation (DoS Prevention)
     if (file.size > MAX_FILE_SIZE_BYTES) {
       return NextResponse.json(
         { success: false, message: 'File size exceeds maximum allowed limit of 10MB.' },
-        { status: 413 } // Payload Too Large
+        { status: 413 }
       );
     }
 
-    // 2. Extension & Path Traversal Prevention
     const originalName = path.basename(file.name);
+    if (originalName.includes('..')) {
+      return NextResponse.json({ success: false, message: 'Invalid filename.' }, { status: 400 });
+    }
+
     const rawExt = originalName.split('.').pop()?.toLowerCase() || '';
-    
     if (!rawExt || !ALLOWED_EXTENSIONS.has(rawExt)) {
       return NextResponse.json(
         { success: false, message: `File extension .${rawExt} is not permitted for upload.` },
@@ -52,7 +80,6 @@ export async function POST(req: Request) {
       );
     }
 
-    // 3. MIME Type Whitelist
     if (file.type && !ALLOWED_MIME_TYPES.has(file.type)) {
       return NextResponse.json(
         { success: false, message: `File MIME type "${file.type}" is not authorized.` },
@@ -60,36 +87,33 @@ export async function POST(req: Request) {
       );
     }
 
-    const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
-
-    // 4. Magic Bytes Inspection
-    if (rawExt === 'pdf' && !buffer.toString('utf-8', 0, 4).startsWith('%PDF')) {
+    const buffer = Buffer.from(await file.arrayBuffer());
+    if (!hasValidMagicBytes(rawExt, buffer)) {
       return NextResponse.json(
-        { success: false, message: 'Security Scan Failed: Invalid PDF signature.' },
+        { success: false, message: `Security Scan Failed: File content does not match .${rawExt} signature.` },
         { status: 400 }
       );
     }
 
-    const uploadsDir = path.join(process.cwd(), 'public', 'uploads');
+    const uploadsDir = path.resolve(process.cwd(), 'public', 'uploads');
     if (!fs.existsSync(uploadsDir)) {
       fs.mkdirSync(uploadsDir, { recursive: true });
     }
 
-    // Safe File Name generation
-    const safeFileName = `${mediaType}_${Date.now()}_${Math.floor(Math.random() * 10000)}.${rawExt}`;
-    const filePath = path.join(uploadsDir, safeFileName);
+    const safeFileName = `${mediaType}_${crypto.randomUUID()}.${rawExt}`;
+    const filePath = path.resolve(uploadsDir, safeFileName);
+    if (!filePath.startsWith(uploadsDir + path.sep)) {
+      return NextResponse.json({ success: false, message: 'Invalid upload path.' }, { status: 400 });
+    }
 
     fs.writeFileSync(filePath, buffer);
 
     const mediaUrl = `/uploads/${safeFileName}`;
-    const clientIp = req.headers.get('x-forwarded-for') || '127.0.0.1';
-
     addAuditLog(
-      'Hasim',
+      auth.adminUser,
       'Media Uploaded',
       `Uploaded validated file ${originalName} (${(file.size / 1024).toFixed(0)} KB) -> ${mediaUrl}`,
-      clientIp
+      getClientIp(req)
     );
 
     return NextResponse.json({
@@ -99,11 +123,7 @@ export async function POST(req: Request) {
       fileName: safeFileName,
       sizeBytes: file.size
     });
-
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, message: `Media upload security error: ${error.message}` },
-      { status: 500 }
-    );
+  } catch (error) {
+    return internalErrorResponse('admin/upload-media:POST', error, 'Media upload could not be processed.');
   }
 }

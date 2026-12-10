@@ -130,9 +130,9 @@ function ensureDataDir() {
   }
 }
 
-// High-security Password Hashing with 100,000 PBKDF2 iterations and per-password salt
+// High-security Password Hashing with 100,000 PBKDF2 iterations and cryptographically random salt
 export function hashPassword(password: string, userSalt?: string): string {
-  const salt = userSalt || crypto.createHash('sha256').update(password + '_rag_salt_2026').digest('hex').slice(0, 32);
+  const salt = userSalt || crypto.randomBytes(16).toString('hex');
   const hash = crypto.pbkdf2Sync(password, salt, 100000, 64, 'sha512').toString('hex');
   return `${salt}:${hash}`;
 }
@@ -239,29 +239,8 @@ const DEFAULT_CONTENT: SiteContent = {
   }
 };
 
-// Initial Seed Users
-const DEFAULT_USERS: StoredUserAccount[] = [
-  {
-    id: 'usr-hasim',
-    fullName: 'Hasim Admin',
-    usn: '1MS21CS001',
-    email: 'hasim@enterprise.ai',
-    phoneNumber: '+91 9876543210',
-    passwordHash: hashPassword('hasim2602'),
-    role: 'Admin',
-    createdAt: '2026-01-01T00:00:00Z'
-  },
-  {
-    id: 'usr-student1',
-    fullName: 'Alexandra Wright',
-    usn: '1MS21CS045',
-    email: 'alexandra.wright@enterprise.ai',
-    phoneNumber: '5550192831',
-    passwordHash: hashPassword('Password123!'),
-    role: 'User',
-    createdAt: '2026-02-10T10:00:00Z'
-  }
-];
+// Initial Seed Users (empty by default; accounts are registered dynamically)
+const DEFAULT_USERS: StoredUserAccount[] = [];
 
 export function getSiteContent(): SiteContent {
   if (memoryContent) return memoryContent;
@@ -336,7 +315,7 @@ export function getAuditLogs(): AdminAuditLog[] {
       timestamp: new Date().toISOString(),
       adminUser: 'System',
       action: 'Initial Setup',
-      details: 'Secure Hidden Admin Panel initialized with default Hasim admin credentials.',
+      details: 'Protected Admin Panel audit log initialized.',
       ipAddress: '127.0.0.1'
     }
   ];

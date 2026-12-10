@@ -85,27 +85,8 @@ export function evaluatePasswordStrength(password: string): PasswordStrengthResu
   };
 }
 
-// Initial Mock Users Database
-export const INITIAL_USERS: AuthUser[] = [
-  {
-    id: 'usr-1001',
-    fullName: 'Alexandra Wright',
-    usn: '1MS21CS001',
-    email: 'alexandra.wright@enterprise.ai',
-    phoneNumber: '5550192831',
-    countryCode: '+1',
-    passwordHash: 'Password123!',
-    googleId: 'google-1001',
-    emailVerified: true,
-    phoneVerified: true,
-    profilePhoto: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-    createdAt: '2026-01-10T10:00:00Z',
-    lastLogin: new Date().toISOString(),
-    accountStatus: 'Active',
-    role: 'Admin',
-    department: 'Executive'
-  }
-];
+// No hardcoded credentials shipped in client bundles
+export const INITIAL_USERS: AuthUser[] = [];
 
 // USN + Password Login via Server API
 export async function loginUserWithUsn(usn: string, password: string): Promise<{ success: boolean; message: string; user?: any }> {
@@ -157,11 +138,48 @@ export async function registerUserWithUsn(payload: {
   }
 }
 
-// Reset Password via Server API
+export async function sendOtpChallenge(channel: 'email' | 'whatsapp', target: string): Promise<{ success: boolean; message: string; devOtp?: string }> {
+  try {
+    const res = await fetch('/api/auth/send-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel, target })
+    });
+    const data = await res.json();
+    return {
+      success: data.success ?? false,
+      message: data.message || 'Verification dispatch complete.',
+      devOtp: data.devOtp
+    };
+  } catch {
+    return { success: false, message: 'Failed to request verification code.' };
+  }
+}
+
+export async function verifyOtpChallenge(target: string, code: string): Promise<{ success: boolean; message: string; resetToken?: string }> {
+  try {
+    const res = await fetch('/api/auth/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target, code })
+    });
+    const data = await res.json();
+    return {
+      success: data.success ?? false,
+      message: data.message || 'OTP check completed.',
+      resetToken: data.resetToken
+    };
+  } catch {
+    return { success: false, message: 'Failed to verify OTP code.' };
+  }
+}
+
+// Reset Password via Server API (requires single-use signed resetToken from /api/auth/verify-otp)
 export async function resetPasswordWithUsn(payload: {
   usn: string;
   email: string;
   newPassword: string;
+  resetToken: string;
 }): Promise<{ success: boolean; message: string }> {
   try {
     const res = await fetch('/api/auth/forgot-password', {

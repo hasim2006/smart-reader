@@ -8,7 +8,9 @@ import {
   evaluatePasswordStrength,
   loginUserWithUsn,
   registerUserWithUsn,
-  resetPasswordWithUsn
+  resetPasswordWithUsn,
+  sendOtpChallenge,
+  verifyOtpChallenge
 } from '@/lib/authEngine';
 import {
   X,
@@ -33,12 +35,15 @@ export default function AuthModal() {
   const [mode, setMode] = useState<'sign_in' | 'sign_up' | 'forgot_password'>('sign_in');
 
   // Form Field Inputs
-  const [usnInput, setUsnInput] = useState<string>('1MS21CS001');
-  const [passwordInput, setPasswordInput] = useState<string>('hasim2602');
+  const [usnInput, setUsnInput] = useState<string>('');
+  const [passwordInput, setPasswordInput] = useState<string>('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState<string>('');
   const [fullNameInput, setFullNameInput] = useState<string>('');
   const [emailInput, setEmailInput] = useState<string>('');
   const [phoneInput, setPhoneInput] = useState<string>('');
+  const [otpCodeInput, setOtpCodeInput] = useState<string>('');
+  const [resetToken, setResetToken] = useState<string>('');
+  const [otpSent, setOtpSent] = useState<boolean>(false);
   const [countryCode, setCountryCode] = useState<CountryCode>(COUNTRY_CODES[0]);
   const [rememberMe, setRememberMe] = useState<boolean>(true);
   const [termsAccepted, setTermsAccepted] = useState<boolean>(false);
@@ -145,6 +150,23 @@ export default function AuthModal() {
   };
 
   // 3. FORGOT PASSWORD SUBMIT
+  const handleSendResetOtp = async () => {
+    setErrorMessage('');
+    if (!emailInput.trim()) {
+      setErrorMessage('Enter your registered email address first to receive a verification code.');
+      return;
+    }
+    setIsLoading(true);
+    const otpRes = await sendOtpChallenge('email', emailInput.trim());
+    setIsLoading(false);
+    if (otpRes.success) {
+      setOtpSent(true);
+      addNotification('Verification Sent', otpRes.message, 'info');
+    } else {
+      setErrorMessage(otpRes.message);
+    }
+  };
+
   const handleResetPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
@@ -159,15 +181,36 @@ export default function AuthModal() {
       return;
     }
 
+    if (!resetToken && !otpCodeInput.trim()) {
+      setErrorMessage('Verify your email with the 6-digit OTP code before resetting your password.');
+      return;
+    }
+
     setIsLoading(true);
+    let verifiedToken = resetToken;
+    if (!verifiedToken) {
+      const verifyRes = await verifyOtpChallenge(emailInput.trim(), otpCodeInput.trim());
+      if (!verifyRes.success || !verifyRes.resetToken) {
+        setIsLoading(false);
+        setErrorMessage(verifyRes.message || 'OTP verification failed.');
+        return;
+      }
+      verifiedToken = verifyRes.resetToken;
+      setResetToken(verifiedToken);
+    }
+
     const res = await resetPasswordWithUsn({
       usn: usnInput,
       email: emailInput,
-      newPassword: passwordInput
+      newPassword: passwordInput,
+      resetToken: verifiedToken
     });
     setIsLoading(false);
 
     if (res.success) {
+      setOtpCodeInput('');
+      setResetToken('');
+      setOtpSent(false);
       setMode('sign_in');
       addNotification('Password Reset Successful', 'Your password has been updated. Please sign in with your USN.', 'success');
     } else {
@@ -323,7 +366,7 @@ export default function AuthModal() {
                     required
                     value={fullNameInput}
                     onChange={e => setFullNameInput(e.target.value)}
-                    placeholder="Hasim"
+                    placeholder="Full Name"
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-brand-500 focus:outline-none"
                   />
                 </div>
@@ -353,7 +396,7 @@ export default function AuthModal() {
                     required
                     value={emailInput}
                     onChange={e => setEmailInput(e.target.value)}
-                    placeholder="hasim@college.edu"
+                    placeholder="name@college.edu"
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-brand-500 focus:outline-none"
                   />
                 </div>
@@ -464,13 +507,35 @@ export default function AuthModal() {
 
               <div>
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Registered Email Address</label>
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    required
+                    value={emailInput}
+                    onChange={e => setEmailInput(e.target.value)}
+                    placeholder="name@college.edu"
+                    className="flex-1 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-brand-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSendResetOtp}
+                    disabled={isLoading}
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shrink-0"
+                  >
+                    {otpSent ? 'Resend Code' : 'Send Code'}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Email Verification Code (OTP)</label>
                 <input
-                  type="email"
-                  required
-                  value={emailInput}
-                  onChange={e => setEmailInput(e.target.value)}
-                  placeholder="name@college.edu"
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-brand-500 focus:outline-none"
+                  type="text"
+                  required={!resetToken}
+                  value={otpCodeInput}
+                  onChange={e => setOtpCodeInput(e.target.value)}
+                  placeholder="6-digit OTP"
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-900 dark:text-white focus:ring-2 focus:ring-brand-500 focus:outline-none"
                 />
               </div>
 
