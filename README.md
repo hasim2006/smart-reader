@@ -4,6 +4,9 @@ An enterprise document reading and workflow portal built with **Next.js 14**, **
 
 ---
 
+
+> **Prototype Disclosure:** The document retrieval layer in `src/lib/ragEngine.ts` currently uses **mock lexical word-overlap similarity** and **simulated random embeddings** (`generateMockEmbedding`) for UI prototyping (no Python backend or live vector DB is bundled yet). The admin authentication layer (`/api/admin/login`), lockout (`423`), fail-closed `503` guard, timing-safe comparison, and audit logs are real server-side implementations.
+
 ## Key Features
 
 - **Document Viewer & Citation Drawer**: Contextual document reading experience with structured source citation drawer and typography/speed-reading controls.
